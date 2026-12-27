@@ -8,7 +8,7 @@ T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 cat > "$T/run.js" <<'JS'
 const root = {
   workingGlyphs: "◐◑◒◓", idleGlyph: "✳", brailleGlyphs: "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏",
-  agentMarks: { claude: "C", codex: "X", muse: "M" },
+  agentMarks: { claude: "C", codex: "X", muse: "M", grok: "G" },
   sess: {}, needs: {}, lastActive: {},
   normAddr(a) { return String(a || "").replace(/^0x/i, "").toLowerCase() },
 };

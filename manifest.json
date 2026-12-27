@@ -4,12 +4,12 @@
   "name": "Agent Workspaces",
   "version": "2.3.0",
   "author": "Yotam Peled",
-  "description": "Workspace strip that shows what each Claude Code, Codex and Muse Code session is doing",
+  "description": "Workspace strip that shows what each Claude Code, Codex, Muse Code and Grok session is doing",
   "kinds": ["bar-widget"],
   "entryPoints": { "barWidget": "Workspaces.qml" },
   "barWidget": {
     "displayName": "Agent Workspaces",
-    "description": "Each workspace shows which agent is in it — Claude Code, Codex or Muse Code — its session name, and whether it is working, idle, or waiting on you",
+    "description": "Each workspace shows which agent is in it — Claude Code, Codex, Muse Code or Grok — its session name, and whether it is working, idle, or waiting on you",
     "category": "Compositor",
     "defaultSection": "left",
     "allowMultiple": false

@@ -34,13 +34,14 @@ HOOK_TIMEOUT = 10
 # One row per agent we can wire up. `events` maps that agent's own event name to the
 # agent-ws subcommand it should call — the names are each agent's, not a shared set:
 # Codex and Muse ask for the user with PermissionRequest and have no Notification at all,
-# and Claude is the only one of the three with a Notification event. Every line names its
-# own agent with --agent, so nothing has to be guessed from the process tree.
+# Claude and Grok both fire Notification (Grok's binary has no PermissionRequest, captured
+# 2026-09-08). Every line names its own agent with --agent, so nothing has to be guessed
+# from the process tree.
 #   bin      what must be on PATH for this agent to count as installed
 #   path     the file we write, which is that agent's own hook configuration
-# In all three the hooks live under a top-level "hooks" key, so one writer serves them
+# In all four the hooks live under a top-level "hooks" key, so one writer serves them
 # all; for Claude that key sits inside a larger settings file, which is why uninstall only
-# deletes a file it made itself and finds empty again.
+# deletes a file it made itself and finds empty again. Grok reads `~/.grok/hooks/*.json`.
 CLAUDE_EVENTS = {
     "SessionStart": "session-start", "SessionEnd": "session-end",
     "Notification": "notification", "UserPromptSubmit": "prompt-submit",
@@ -57,6 +58,8 @@ AGENT_CONFIGS = (
     {"name": "codex", "bin": "codex", "path": f"{HOME}/.codex/hooks.json", "matcher": False,
      "events": OTHER_EVENTS, "label": "Codex",
      "after": "Codex asks once, on its next start, whether to trust the new hook"},
+    {"name": "grok", "bin": "grok", "path": f"{HOME}/.grok/hooks/agent-workspaces.json",
+     "matcher": False, "events": CLAUDE_EVENTS, "label": "Grok"},
 )
 
 BINDINGS_BLOCK = f"""{BEGIN}
@@ -240,8 +243,13 @@ def hooks_remove_one(cfg):
         made = recorded(f"made_{cfg['name']}") or (cfg["name"] == "claude" and recorded("settings_made"))
         if made and not doc:
             remove_file(cfg["path"])
-            # the folder too, if we are the ones who made it and nothing else moved in
-            with contextlib.suppress(OSError): os.rmdir(os.path.dirname(cfg["path"]))
+            # the folders too, if we are the ones who made them and nothing else moved in
+            # (Grok's file sits in ~/.grok/hooks/, two levels, not one like Codex)
+            d = os.path.dirname(cfg["path"])
+            while d.startswith(HOME + os.sep) and d != HOME:
+                try: os.rmdir(d)
+                except OSError: break
+                d = os.path.dirname(d)
         else: write_json(cfg["path"], doc)
     for bak in recorded("backups", []):
         if bak == f"{cfg['path']}.agent-workspaces.bak": remove_file(bak)

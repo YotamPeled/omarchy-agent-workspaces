@@ -7,7 +7,7 @@ import qs.Ui
 
 // Agent workspaces: each slot is a fixed index cell (the workspace number) plus a name
 // tail when the workspace holds a coding-agent session, and a small letter saying which of
-// the three agents it is. State comes from the mark an agent spins into its terminal title
+// the four agents it is. State comes from the mark an agent spins into its terminal title
 // where there is one, and otherwise from the record its hooks write; "needs you" is always
 // a hook flag.
 // Design: UI expert spec 2026-09-05. Colours are the bar's theme tokens only.
@@ -33,7 +33,7 @@ BarWidget {
   // nothing when idle, so a title tells us one of them is working and the record below is
   // what tells us it stopped. The mark is shared, so it never says which of the two it is.
   readonly property string brailleGlyphs: "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
-  readonly property var agentMarks: ({ "claude": "C", "codex": "X", "muse": "M" })
+  readonly property var agentMarks: ({ "claude": "C", "codex": "X", "muse": "M", "grok": "G" })
   readonly property real cellWidth: Style.space(24)
   readonly property real tailPad: Style.space(10)
   // Budget from the screen, never from the bar: the bar's width depends on ours (binding loop).
@@ -193,12 +193,12 @@ BarWidget {
                   : (brailleGlyph ? true : rec.state === "working")
       var flagged = t.urgent === true
       if (!flagged) for (var k in root.needs) if (root.normAddr(k) === addr) { flagged = true; break }
-      // Codex titles its window with the folder it was started in, never with the work, so
-      // its hook keeps the first thing it was asked. That is the better name where it exists.
+      // Codex and Muse title the window with a folder; Grok rewrites the title as it works.
+      // For those the hook keeps the first thing it was asked, and that is the name.
       var about = rec ? String(rec.about || "") : ""
       var full = about || ((claudeGlyph || brailleGlyph) ? title.slice(1).trim() : title)
-      // Only Claude's glyphs name their agent; the braille mark is shared by Muse and
-      // Codex, so with no record to say which, the slot shows a state and no letter.
+      // Only Claude's glyphs name their agent; the braille mark is shared by Muse, Codex
+      // and Grok, so with no record to say which, the slot shows a state and no letter.
       var agent = rec ? String(rec.agent || "") : (claudeGlyph ? "claude" : "")
       out.push({ title: full, addr: addr, focused: !!t.activated, agent: agent,
                  state: flagged ? "needs" : (working ? "working" : "idle"),

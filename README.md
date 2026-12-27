@@ -2,7 +2,7 @@
 
 **Your OS is the harness.** No tmux, no session manager, no second window listing what is
 running. Omarchy's workspace strip becomes the thing that tells you what every coding-agent
-session is doing — Claude Code, Codex and Muse Code — because the workspaces are already
+session is doing — Claude Code, Codex, Muse Code and Grok — because the workspaces are already
 there, already on screen, and already one keystroke apart.
 
 ![The workspace strip: four named sessions, one working, one waiting on you](preview.png)
@@ -19,7 +19,7 @@ dim number.
 | A dim dot | the session is idle, waiting for you to type |
 | A rule under the number | the session needs you: a permission prompt, an elicitation |
 | A rule above the number and name | this is the workspace you are on |
-| A small `C`, `X` or `M` | which agent is in the slot: Claude Code, Codex, Muse Code |
+| A small `C`, `X`, `M` or `G` | which agent is in the slot: Claude Code, Codex, Muse Code, Grok |
 
 Several sessions can share a workspace. The slot shows the focused one's name and the worst
 state of the group, so a workspace never looks calm while something in it is stuck. Hover it
@@ -52,9 +52,9 @@ path to a file falls back to the default rather than reaching a player. The soun
 `pw-play`, `paplay` or `canberra-gtk-play` is installed; a machine with none of them still gets
 the notification.
 
-## Three agents
+## Four agents
 
-Claude Code, Codex and Muse Code all show up the same way. Install wires whichever of them is
+Claude Code, Codex, Muse Code and Grok all show up the same way. Install wires whichever of them is
 actually on your machine and skips the rest.
 
 Each agent is asked to name itself: the hook line install writes into that agent's own config
@@ -65,7 +65,7 @@ one event name shared by two agents. The guess survives only as a fallback for a
 wired by hand, and when it cannot tell, the slot stays empty rather than showing the wrong
 thing.
 
-Two of the three need a word about how they are wired:
+Three of the four need a word about how they are wired:
 
 - **Codex** will not run a hook nobody has approved. The first time you start it after
   installing, it says hooks are new or changed and offers to review them, trust them all, or
@@ -75,6 +75,9 @@ Two of the three need a word about how they are wired:
   file that would cover every project. Install therefore adds a small Muse plugin instead,
   through Muse's own `muse plugins install --scope user`, and approves it in the same step.
   Uninstall removes it.
+- **Grok** reads hook files from `~/.grok/hooks/`, so install writes one file there, the same
+  shape as Codex's. Grok also loads Claude Code's `~/.claude/settings.json` hooks (`grok inspect`,
+  2026-09-08); the line in Grok's own file is what names the session as Grok.
 
 Working and idle are free where an agent already says so in its terminal title — all three do,
 Claude with one mark and Muse and Codex with a second one they share — and come from the hooks
@@ -85,17 +88,18 @@ otherwise, which is what covers an agent that has gone quiet.
 A session names its own workspace. The name comes from the title the agent gives the chat:
 first a name derived on the spot, then a better one from Haiku about seven seconds later,
 cached so a title costs one call ever. Codex and Muse both title their windows with the folder
-they were started in rather than the work, so for those two the name comes from the request the
-session opened with — read once, from the session's own transcript, so the slot does not rename
-itself all evening. Muse tells its hooks it has no transcript, so we go and find the log it keeps
-for itself, under its own data folder, by session id.
+they were started in rather than the work, and Grok rewrites its title as it works, so for
+those three the name comes from the request the session opened with — read once, so the slot
+does not rename itself all evening. Muse tells its hooks it has no transcript, so we go and
+find the log it keeps for itself, under its own data folder, by session id. Grok's first
+prompt is on the hook payload itself.
 
 - `Localsend not finding iPhone on omarchy` → `localsend-ios`
 - `Build story engine compose.py with beat vocabulary` → `compose-beats`
 - `Skip permissions dangerously` → `perms-danger`
 
 The better name costs one `claude -p` call per distinct title, whichever agent the session
-belongs to. **The window title is sent to the Anthropic API** — or, for Codex and Muse, the
+belongs to. **The window title is sent to the Anthropic API** — or, for Codex, Muse and Grok, the
 opening line of your first request. Nothing else: not the rest of the transcript, not your
 working directory, not the session id. An agent renames a chat as it
 goes, so a long session may cost a few calls over its life, one per new title. Set
@@ -183,7 +187,7 @@ indent, which is Omarchy's own style. Your state directory is left alone; delete
 `~/.local/state/omarchy/agent-workspaces` yourself if you want it gone.
 
 `test/sandbox-install.sh` and `test/edge-cases.sh` prove all of this against a throwaway home
-directory, across all three agents and across machines where only some are installed.
+directory, across all four agents and across machines where only some are installed.
 `test/strip-logic.sh` drives the widget's own decisions with made-up windows and records. Run
 them.
 
@@ -193,7 +197,8 @@ Nothing here patches Omarchy. The widget is a normal shell plugin in `~/.config/
 loaded after the packaged defaults, so an `omarchy update` cannot break it.
 
 Install does edit files you own — `~/.claude/settings.json`, `~/.codex/hooks.json`,
-`~/.config/hypr/bindings.lua` and `~/.config/hypr/autostart.lua`, plus your `shell.json` — and
+`~/.grok/hooks/agent-workspaces.json`, `~/.config/hypr/bindings.lua` and
+`~/.config/hypr/autostart.lua`, plus your `shell.json` — and
 installs one Muse plugin. It reads one file it never writes,
 `~/.config/omarchy/agent-workspaces.json`, for the finish sound and notification. Everything
 it adds is marked, and uninstall takes back exactly what
@@ -216,8 +221,8 @@ letter in the slot comes from the record its hooks wrote, or is left off.
 
 ## Requirements
 
-Omarchy with the Quickshell bar, Hyprland, Python 3, and at least one of Claude Code, Codex
-and Muse Code. `~/.local/bin` on your
+Omarchy with the Quickshell bar, Hyprland, Python 3, and at least one of Claude Code, Codex,
+Muse Code and Grok. `~/.local/bin` on your
 PATH. `omarchy-launch-tui` and `omarchy menu` come with Omarchy and are used for opening
 sessions and for the reset confirmation. The finish sound wants one of `pw-play`, `paplay`
 or `canberra-gtk-play`, and is skipped if none is installed.

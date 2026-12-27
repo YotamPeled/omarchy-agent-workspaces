@@ -9,7 +9,7 @@ S="$(mktemp -d)"
 rc=0
 fire() {  # fire <event> <agent> <payload>; keeps the exit code, because a hook that dies
           # takes the state write with it
-  printf '%s' "$3" | HOME="$S" XDG_DATA_HOME="$S/share" AGENT_WS_NO_AI=1 \
+  printf '%s' "$3" | HOME="$S" XDG_DATA_HOME="$S/share" AGENT_WS_NO_AI=1 AGENT_WS_AGENT_AS_TOLD=1 \
     python3 "$HERE/bin/agent-ws" hook "$1" --agent "$2" --state "$S/state" >"$S/err.txt" 2>&1
   rc=$?
 }
@@ -53,6 +53,26 @@ echo "an agent that writes the work into its own window title"
 seed sid-claude claude "$S/rollout.jsonl"
 fire UserPromptSubmit claude '{"session_id":"sid-claude","turn_id":"t1","prompt":"rename the odds column"}'
 check "keeps nothing: the bar reads its title for free" "$(field sid-claude about)" ""
+
+echo "Grok, whose title changes as it works"
+seed sid-grok grok ""
+fire UserPromptSubmit grok '{"session_id":"sid-grok","turn_id":"t1","prompt":"please make a custom omarchy theme"}'
+check "is named from the first thing it was asked" \
+  "$(field sid-grok about)" "please make a custom omarchy theme"
+fire UserPromptSubmit grok '{"session_id":"sid-grok","turn_id":"t2","prompt":"switch the letter above the number to g"}'
+check "keeps that name when the next prompt arrives, so the slot does not rename itself all evening" \
+  "$(field sid-grok about)" "please make a custom omarchy theme"
+fire PreToolUse grok '{"session_id":"sid-grok","turn_id":"t2"}'
+check "and a tool call does not overwrite it either" \
+  "$(field sid-grok about)" "please make a custom omarchy theme"
+
+echo "a Grok session that Claude's hook line had already filed as Claude"
+seed sid-grok-as-claude claude ""
+fire PreToolUse grok '{"session_id":"sid-grok-as-claude","turn_id":"t1","prompt":"please make a custom omarchy theme"}'
+check "is corrected to grok on the next event, so the letter becomes G" \
+  "$(field sid-grok-as-claude agent)" "grok"
+check "and is named from that prompt, now that it is an agent whose title cannot be trusted" \
+  "$(field sid-grok-as-claude about)" "please make a custom omarchy theme"
 
 echo "a transcript that says nothing usable"
 : > "$S/empty.jsonl"
@@ -110,6 +130,25 @@ seed sid-muse2 muse ""
 fire UserPromptSubmit muse '{"session_id":"sid-muse2","turn_id":"t1","transcript_path":null}'
 check "leaves the slot unnamed" "$(field sid-muse2 about)" ""
 check "and still marks it working" "$(field sid-muse2 state)" "working"
+
+echo "Grok firing Claude's hook line"
+# Grok loads ~/.claude/settings.json, so the line says --agent claude. The process is grok.
+who() {
+  AWS="$HERE/bin/agent-ws" NEAR="$1" NAMED="$2" python3 -c '
+from importlib.machinery import SourceFileLoader
+import os
+m = SourceFileLoader("aws", os.environ["AWS"]).load_module()
+near, named = os.environ["NEAR"], os.environ["NAMED"]
+os.environ.pop("AGENT_WS_AGENT_AS_TOLD", None)
+m.nearest_agent = (lambda n=near: (m.AGENT_ROWS[n], [n], 0)) if near != "none" else (lambda: (None, [], -1))
+row, _, _ = m.settle_who_fired(m.AGENT_ROWS[named], [], -1)
+print(row["name"])
+'
+}
+check "a grok process on Claude's hook line is still grok" "$(who grok claude)" "grok"
+check "a grok process on Grok's own hook line stays grok" "$(who grok grok)" "grok"
+check "a claude process on Claude's hook line stays claude" "$(who claude claude)" "claude"
+check "and with no process at all, the hook line is believed, so tests still work" "$(who none claude)" "claude"
 
 rm -rf "$S"
 echo
