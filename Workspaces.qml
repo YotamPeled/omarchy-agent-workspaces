@@ -3,6 +3,7 @@ import Quickshell
 import Quickshell.Io
 import Quickshell.Hyprland
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 
 // Agent workspaces: each slot is a fixed index cell (the workspace number) plus a name
@@ -44,7 +45,7 @@ BarWidget {
   readonly property real barWidth: screenOf ? screenOf.width : (Quickshell.screens.length ? Quickshell.screens[0].width : 1920)
   readonly property real budget: barWidth * 0.30
   Component.onCompleted: { root.debug("agent-workspaces: budget " + Math.round(budget) + "px of screen " + Math.round(barWidth)); Qt.callLater(root.scanTitles) }
-  readonly property color fg: root.bar ? root.bar.barForeground : Color.foreground
+  readonly property color fg: root.bar ? root.bar.barForeground : Commons.Color.foreground
   // Needs-you: the theme's urgent colour, unless the bar is transparent (measured 1.16:1 there).
   readonly property color loud: root.bar && !root.bar.transparent ? root.bar.urgent : fg
   readonly property bool animate: root.bar ? root.bar.foregroundAnimationEnabled : true
