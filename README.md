@@ -106,7 +106,8 @@ prompt is on the hook payload itself.
 
 The better name costs one `claude -p` call per distinct title, whichever agent the session
 belongs to. **The window title is sent to the Anthropic API** — or, for Codex, Muse, Grok and
-Gemini, the opening line of your first request. Nothing else: not the rest of the transcript,
+Gemini, up to the first 200 characters of your first request, which can span several lines.
+Nothing else: not the rest of the transcript,
 not your working directory, not the session id. An agent renames a chat as it
 goes, so a long session may cost a few calls over its life, one per new title. Set
 `AGENT_WS_NO_AI=1` to turn this off and keep the plain derived names, which need no network
