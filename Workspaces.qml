@@ -7,7 +7,7 @@ import qs.Ui
 
 // Agent workspaces: each slot is a fixed index cell (the workspace number) plus a name
 // tail when the workspace holds a coding-agent session, and a small letter saying which of
-// the four agents it is. State comes from the mark an agent spins into its terminal title
+// the five agents it is. State comes from the mark an agent spins into its terminal title
 // where there is one, and otherwise from the record its hooks write; "needs you" is always
 // a hook flag.
 // Design: UI expert spec 2026-09-05. Colours are the bar's theme tokens only.
@@ -33,7 +33,10 @@ BarWidget {
   // nothing when idle, so a title tells us one of them is working and the record below is
   // what tells us it stopped. The mark is shared, so it never says which of the two it is.
   readonly property string brailleGlyphs: "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
-  readonly property var agentMarks: ({ "claude": "C", "codex": "X", "muse": "M", "grok": "G" })
+  readonly property var agentMarks: ({ "claude": "C", "codex": "X", "muse": "M", "grok": "G", "gemini": "A" })
+  // Gemini runs in Google's Antigravity CLI, which has no hook for "waiting on you" but puts
+  // a flag at the front of its title, only in the window that is waiting.
+  readonly property var antigravityTitle: /^(⚑ \d+ needs you · )?Antigravity CLI(?: · (.*))?$/
   readonly property real cellWidth: Style.space(24)
   readonly property real tailPad: Style.space(10)
   // Budget from the screen, never from the bar: the bar's width depends on ours (binding loop).
@@ -188,18 +191,20 @@ BarWidget {
       var g = title.length ? title.charAt(0) : ""      // indexOf("") is 0: an untitled window would match
       var claudeGlyph = title.length > 0 && (root.workingGlyphs.indexOf(g) !== -1 || g === root.idleGlyph)
       var brailleGlyph = title.length > 0 && root.brailleGlyphs.indexOf(g) !== -1
-      if (!claudeGlyph && !brailleGlyph && !rec) continue
+      var agy = (!rec || rec.agent === "gemini") ? title.match(root.antigravityTitle) : null
+      var agyNeeds = !!(agy && agy[1])
+      if (!claudeGlyph && !brailleGlyph && !agyNeeds && !rec) continue
       var working = claudeGlyph ? root.workingGlyphs.indexOf(g) !== -1
-                  : (brailleGlyph ? true : rec.state === "working")
-      var flagged = t.urgent === true
+                  : (brailleGlyph ? true : !!rec && rec.state === "working")
+      var flagged = t.urgent === true || agyNeeds
       if (!flagged) for (var k in root.needs) if (root.normAddr(k) === addr) { flagged = true; break }
       // Codex and Muse title the window with a folder; Grok rewrites the title as it works.
       // For those the hook keeps the first thing it was asked, and that is the name.
       var about = rec ? String(rec.about || "") : ""
-      var full = about || ((claudeGlyph || brailleGlyph) ? title.slice(1).trim() : title)
+      var full = about || (agy ? String(agy[2] || "") : (claudeGlyph || brailleGlyph) ? title.slice(1).trim() : title)
       // Only Claude's glyphs name their agent; the braille mark is shared by Muse, Codex
       // and Grok, so with no record to say which, the slot shows a state and no letter.
-      var agent = rec ? String(rec.agent || "") : (claudeGlyph ? "claude" : "")
+      var agent = rec ? String(rec.agent || "") : (claudeGlyph ? "claude" : (agyNeeds ? "gemini" : ""))
       out.push({ title: full, addr: addr, focused: !!t.activated, agent: agent,
                  state: flagged ? "needs" : (working ? "working" : "idle"),
                  last: root.lastActive[addr] || 0 })

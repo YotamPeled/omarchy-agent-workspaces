@@ -255,6 +255,44 @@ def hooks_remove_one(cfg):
         if bak == f"{cfg['path']}.agent-workspaces.bak": remove_file(bak)
     return f"removed {removed}" if removed else "none of ours found"
 
+# Gemini's Antigravity CLI keeps named groups of hooks in one file, so ours is one key and
+# there is nothing to match line by line. These three events carry no matcher level.
+GEMINI_HOOKS = f"{HOME}/.gemini/config/hooks.json"
+GEMINI_KEY = "agent-workspaces"
+GEMINI_EVENTS = {"SessionStart": "session-start", "PreInvocation": "prompt-submit", "Stop": "stop"}
+
+def gemini_group():
+    return {event: our_entry(sub, "gemini", False)["hooks"] for event, sub in GEMINI_EVENTS.items()}
+
+def gemini_install():
+    if not shutil.which("agy"): return "not installed, skipped"
+    existed = os.path.exists(GEMINI_HOOKS) and open(GEMINI_HOOKS).read().strip()
+    doc = read_json(GEMINI_HOOKS, {})
+    if not isinstance(doc, dict): raise Bad(GEMINI_HOOKS)
+    want = gemini_group()
+    if doc.get(GEMINI_KEY) == want: return "already there"
+    if GEMINI_KEY in doc and not recorded("hooks_gemini"):
+        return f"skipped: you already have hooks named {GEMINI_KEY}"
+    backup(GEMINI_HOOKS)
+    doc[GEMINI_KEY] = want
+    write_json(GEMINI_HOOKS, doc)
+    record(hooks_gemini=True, made_gemini=bool(recorded("made_gemini")) or not existed)
+    return f"added {len(want)}"
+
+def gemini_remove():
+    doc = read_json(GEMINI_HOOKS, {})
+    if not recorded("hooks_gemini") or not isinstance(doc, dict) or GEMINI_KEY not in doc:
+        return "none of ours found"
+    doc.pop(GEMINI_KEY)
+    if recorded("made_gemini") and not doc:
+        remove_file(GEMINI_HOOKS)
+        for d in (os.path.dirname(GEMINI_HOOKS), f"{HOME}/.gemini"):
+            with contextlib.suppress(OSError): os.rmdir(d)     # only if nothing else is in it
+    else: write_json(GEMINI_HOOKS, doc)
+    bak = f"{GEMINI_HOOKS}.agent-workspaces.bak"
+    if bak in recorded("backups", []): remove_file(bak)
+    return f"removed {len(GEMINI_EVENTS)}"
+
 MUSE_PLUGIN = "agent-workspaces"
 
 def muse(*args):
@@ -395,6 +433,7 @@ def install(src):
     for cfg in AGENT_CONFIGS:
         say(f"{cfg['label']} hooks …", step(hooks_install_one, cfg))
     say("Muse Code hooks …", step(muse_install, src))
+    say("Gemini hooks …", step(gemini_install))
     say("keybindings …", step(block, BINDINGS, BINDINGS_BLOCK))
     say("login autostart …", step(block, AUTOSTART, AUTOSTART_BLOCK))
     say("bar widget …", step(bar_install))
@@ -417,6 +456,7 @@ def uninstall(src):
     for cfg in AGENT_CONFIGS:
         say(f"{cfg['label']} hooks …", step(hooks_remove_one, cfg))
     say("Muse Code hooks …", step(muse_remove))
+    say("Gemini hooks …", step(gemini_remove))
     say("keybindings …", step(unblock, BINDINGS))
     say("login autostart …", step(unblock, AUTOSTART))
     say("agent-ws …", step(bin_remove))

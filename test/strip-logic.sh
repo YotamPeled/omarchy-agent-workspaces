@@ -8,7 +8,7 @@ T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 cat > "$T/run.js" <<'JS'
 const root = {
   workingGlyphs: "◐◑◒◓", idleGlyph: "✳", brailleGlyphs: "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏",
-  agentMarks: { claude: "C", codex: "X", muse: "M", grok: "G" },
+  agentMarks: { claude: "C", codex: "X", muse: "M", grok: "G", gemini: "A" },
   sess: {}, needs: {}, lastActive: {},
   normAddr(a) { return String(a || "").replace(/^0x/i, "").toLowerCase() },
 };
@@ -24,6 +24,7 @@ for n in ("recorded", "ownsWindow", "sessionsIn", "worst", "lead", "agentMark"):
         nxt = a + 10 + m.start(); break
     out.append(s[a:nxt].rstrip())
 body = "\n".join(out)
+print("root.antigravityTitle =", re.search(r"antigravityTitle: (/.*/)", s).group(1))
 print(re.sub(r"^  function (\w+)\(", r"root.\1 = function(", body, flags=re.M))
 PY
 cat "$HERE/test/strip-cases.js" >> "$T/run.js"

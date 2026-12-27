@@ -95,5 +95,24 @@ root.sess = {
 check("two sessions in one window: the slot shows the one that moved most recently",
   only(root.sessionsIn(ws(win("shared", "kk")))), [["muse", "working"]]);
 
+// Gemini's Antigravity CLI: titles captured from live 1.6.4 windows
+const flag = "\u2691 1 needs you \u00b7 Antigravity CLI \u00b7 Run example.com curl command";
+root.sess = { s1: Object.assign(rec("ag", "gemini", "working"), { about: "fetch the headers" }) };
+const agy = root.sessionsIn(ws(win(flag, "ag", { activated: true })));
+check("a Gemini window waiting on a permission needs you, though no hook said so", only(agy), [["gemini", "needs"]]);
+check("it shows A and keeps its name", [root.agentMark(agy), agy[0].title], ["A", "fetch the headers"]);
+check("once answered it is working again",
+  only(root.sessionsIn(ws(win("Antigravity CLI \u00b7 Run example.com curl command", "ag")))), [["gemini", "working"]]);
+check("a Gemini window that leaves the terminal's own title follows its record",
+  only(root.sessionsIn(ws(win("the-pc", "ag")))), [["gemini", "working"]]);
+root.sess = {};
+check("a waiting Gemini window nothing recorded is still shown, named from its title",
+  root.sessionsIn(ws(win(flag, "ag"))).map(x => [x.agent, x.state, x.title]), [["gemini", "needs", "Run example.com curl command"]]);
+check("a page about Antigravity is not a session",
+  only(root.sessionsIn(ws(win("Antigravity CLI docs", "ag"), win("\u2691 flags", "ah")))), []);
+root.sess = { s1: rec("ag", "codex", "idle") };
+check("another agent's window cannot raise Gemini's flag",
+  only(root.sessionsIn(ws(win(flag, "ag")))), [["codex", "idle"]]);
+
 console.log(fail ? `\n${fail} failed, ${pass} passed` : `\nall ${pass} checks passed`);
 process.exit(fail ? 1 : 0);
