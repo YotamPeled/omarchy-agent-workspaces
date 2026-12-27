@@ -60,6 +60,13 @@ root.sess = { s1: rec("mm", "claude", "working") };
 check("an agent that titles its own window still names the slot from that title",
   root.sessionsIn(ws(win("\u25d1 keyboard scrolling", "mm")))[0].title, "keyboard scrolling");
 
+root.sess = { s1: Object.assign(rec("gr", "grok", "working"), { about: "please make a custom omarchy theme" }) };
+const grokWin = root.sessionsIn(ws(win("\u283c - See how grok-agent branch treats Grok le\u2026", "gr", { activated: true })));
+check("a Grok slot shows G, not C, even when its title looks like work in progress",
+  root.agentMark(grokWin), "G");
+check("and is named from the first prompt, not the title it rewrites as it works",
+  grokWin[0].title, "please make a custom omarchy theme");
+
 root.sess = {};
 check("a braille mark with no record shows working, because Muse and Codex share that mark",
   only(root.sessionsIn(ws(win("\u2807 work", "jj")))), [["", "working"]]);

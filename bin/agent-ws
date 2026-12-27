@@ -8,8 +8,8 @@
   agent-ws reset [--all]     put the workspace back to a bare number: no name, nothing remembered
   agent-ws slug TITLE        print the short label for a session title (heuristic, then cached AI)
   agent-ws hook EVENT [--agent NAME]
-                             agent hook entry point; EVENT is any name Claude, Codex or
-                             Muse fires (SessionStart, session_start, session-start …).
+                             agent hook entry point; EVENT is any name Claude, Codex,
+                             Muse or Grok fires (SessionStart, session_start, session-start …).
                              --agent is the agent whose config carries this hook line and
                              settles who fired it; without it we ask the process tree.
   agent-ws state             dump state (debug)
@@ -38,7 +38,8 @@ LOG_CAP = 262144
 # Everything below reads off this table, so a fourth agent is one more row here.
 #
 # The keys and the event names are what the binaries actually contain, not what any doc
-# says: `strings` on the codex and muse-bin binaries, and their --help for the subcommands.
+# says: `strings` on the codex, muse-bin and grok binaries, and their --help for the
+# subcommands.
 
 def canon(s):
     """One spelling for one event: SessionStart, session_start, session-start and
@@ -47,8 +48,10 @@ def canon(s):
     return re.sub(r"[^a-z0-9]", "", str(s).lower())
 
 def needs_by_type(event, data):
-    """Claude names the kind of notification in notification_type."""
-    return str(data.get("notification_type", "")).startswith(NEEDS_TYPES)
+    """Claude names the kind of notification in notification_type. Grok sends that
+    field and also notificationType, the same dual-key pattern as session_id/sessionId
+    on every payload captured 2026-09-08."""
+    return str(data.get("notification_type") or data.get("notificationType") or "").startswith(NEEDS_TYPES)
 
 def needs_by_event(event, data):
     """Codex and Muse have no Notification event at all: PermissionRequest is the whole
@@ -90,6 +93,13 @@ MUSE_VALUED = frozenset((
     "--image", "--model", "--permission-profile", "--preset", "--provider",
     "--reasoning-effort", "--sandbox-network", "--workspace", "--worktree-base",
     "--worktree-existing"))
+GROK_VALUED = frozenset((
+    "--agent", "--agents", "--allow", "--cwd", "--debug-file", "--deny",
+    "--disallowed-tools", "--effort", "--json-schema", "--leader-socket",
+    "-m", "--model", "--max-turns", "--output-format", "-p", "--single",
+    "--permission-mode", "--prompt-file", "--prompt-json", "-r", "--resume",
+    "--reasoning-effort", "--ref", "--rules", "-s", "--session-id", "--sandbox",
+    "--system-prompt-override", "--tools", "-w", "--worktree", "--worktree-ref"))
 
 # One row per supported agent.
 #   procs        whole process basenames; a trailing * is the only prefix allowed, so
@@ -106,7 +116,8 @@ MUSE_VALUED = frozenset((
 #   cmd          how to start this agent fresh
 #   resume       argv that reopens one of its sessions, () for an agent that cannot;
 #                taken from each binary's own --help, not from a doc:
-#                `claude --resume <id>` · `codex resume <SESSION_ID>` · `muse resume <session-uuid>`
+#                `claude --resume <id>` · `codex resume <SESSION_ID>` ·
+#                `muse resume <session-uuid>` · `grok --resume <SESSION_ID_OR_TITLE>`
 AGENTS = (
     # Claude Code, the original agent: these keys are exactly what hook() always read.
     {"name": "claude",
@@ -154,6 +165,32 @@ AGENTS = (
      "prompt": ("prompt",), "titles": False, "find_transcript": lambda sid: muse_transcript(sid),
      "cmd": ("muse",), "resume": ("resume", "{sid}"),
      "needs": needs_by_event, "exiting": never_exits},
+    # Grok Build. SessionStart captured 2026-09-08 from a live window and from `grok -p`
+    # carries both Claude's snake_case and Grok's camelCase on the same object: session_id
+    # and sessionId, cwd, workspaceRoot, hook_event_name and hookEventName, permission_mode
+    # and permissionMode, source. Transcript is absent on SessionStart and present as
+    # transcript_path/transcriptPath on UserPromptSubmit and SessionEnd; UserPromptSubmit
+    # also carries prompt. SessionEnd reason on the wire was a bare "shutdown", never
+    # prompt_input_exit. Needs-you is Notification — `strings` on the grok binary has no
+    # PermissionRequest, 2026-09-08 — and idle_prompt must not raise the flag, so we read
+    # the type the same way as Claude. Headless flags and valued set from `grok --help`
+    # the same day: `-p`/`--single`/`--prompt-file`/`--prompt-json` own no window, and
+    # `grok agent` is the headless subcommand. The TUI spins a braille mark and writes
+    # the current work into the title, so reading it would rename the slot on every
+    # tool; the name is the first prompt, like Codex and Muse. Resume is `--resume <id>`.
+    # Grok also loads Claude's ~/.claude/settings.json, so a Grok window fires
+    # `--agent claude`; settle_who_fired() catches that from the process tree.
+    {"name": "grok",
+     "procs": ("grok",),
+     "flags": ("-p", "--single", "--prompt-file", "--prompt-json"),
+     "subcommands": ("agent",),
+     "valued": GROK_VALUED,
+     "sid": ("session_id", "sessionId"),
+     "cwd": ("cwd", "workspaceRoot"),
+     "transcript": ("transcript_path", "transcriptPath"),
+     "prompt": ("prompt",), "titles": False,
+     "cmd": ("grok",), "resume": ("--resume", "{sid}"),
+     "needs": needs_by_type, "exiting": never_exits},
 )
 AGENT_ROWS = {a["name"]: a for a in AGENTS}
 DEFAULT_AGENT = "claude"      # what an old record with no agent field was, and the fresh launch
@@ -164,49 +201,53 @@ DEFAULT_AGENT = "claude"      # what an old record with no agent field was, and 
 # and Muse send source="startup" on SessionStart.
 AGENT_KEYS = ("agent", "agent_name", "agentName", "cli")
 
-# Every native event name the three agents fire -> the internal event it means, and the
+# Every native event name the four agents fire -> the internal event it means, and the
 # agents that spell it that way, the likeliest first.
 #   dashed short names  our own short spellings; five of them are what install writes
-#   PascalCase          Claude Code's own vocabulary, which Codex and Muse both copied
-#   snake_case          Codex's and Muse's config spellings, never Claude's
-# Every name below is in one of the two binaries (`strings`) or in setup.py's HOOKS.
+#   PascalCase          Claude Code's own vocabulary, which Codex, Muse and Grok copied
+#   snake_case          Codex, Muse and Grok payload/config spellings, never Claude's
+# Every name below is in one of the binaries (`strings`) or in setup.py's HOOKS.
 #
 # The agent list is what the tree fallback is checked against: with no --agent we take the
 # nearest agent above us and record nothing unless it spells this event. It is not used to
 # choose between two agents in the tree — the nearest one is the one that fired the hook.
-C, X, M = "claude", "codex", "muse"
+C, X, M, G = "claude", "codex", "muse", "grok"
 EVENTS = {
     # the dashed names install writes into Claude's settings.json, all five of them;
-    # Codex accepts the dashed spellings too
-    "session-start": ("session-start", (C, X)),
-    "session-end":   ("session-end",   (C, X)),
-    "notification":  ("notification",  (C, M)),   # Codex has no notification event
-    "prompt-submit": ("prompt-submit", (C,)),     # our own short name: Claude only
-    "pre-tool":      ("pre-tool",      (C,)),     # our own short name: Claude only
+    # Codex accepts the dashed spellings too. Grok's line uses the same short names.
+    "session-start": ("session-start", (C, X, G)),
+    "session-end":   ("session-end",   (C, X, G)),
+    "notification":  ("notification",  (C, M, G)),  # Codex has no notification event
+    "prompt-submit": ("prompt-submit", (C, G)),     # our own short name
+    "pre-tool":      ("pre-tool",      (C, G)),     # our own short name
     # Our own short names, for a line someone writes by hand; the codex binary carries
     # `stop` as well as `Stop`. What install writes is the PascalCase set below.
-    "stop":          ("stop",          (C, X, M)),
+    "stop":          ("stop",          (C, X, M, G)),
     # the shared PascalCase vocabulary
-    "SessionStart":      ("session-start", (X, M, C)),
-    "SessionEnd":        ("session-end",   (X, M, C)),
-    "Notification":      ("notification",  (M, C)),
-    "UserPromptSubmit":  ("prompt-submit", (X, M, C)),
-    "PreToolUse":        ("pre-tool",      (X, M, C)),
-    "PostToolUse":       ("pre-tool",      (X, M, C)),   # a tool ran: still working
-    "Stop":              ("stop",          (X, M, C)),
+    "SessionStart":      ("session-start", (X, M, C, G)),
+    "SessionEnd":        ("session-end",   (X, M, C, G)),
+    "Notification":      ("notification",  (M, C, G)),
+    "UserPromptSubmit":  ("prompt-submit", (X, M, C, G)),
+    "PreToolUse":        ("pre-tool",      (X, M, C, G)),
+    "PostToolUse":       ("pre-tool",      (X, M, C, G)),   # a tool ran: still working
+    "Stop":              ("stop",          (X, M, C, G)),
     "Interrupt":         ("stop",          (X,)),        # Esc mid-turn: Codex only
-    "PreCompact":        ("pre-tool",      (X, M, C)),   # compaction happens mid-turn
-    "PostCompact":       ("pre-tool",      (X, M)),
-    "SubagentStart":     ("pre-tool",      (X, M)),
-    "SubagentStop":      ("pre-tool",      (X, M, C)),   # the session works on after one stops
-    "PermissionRequest": ("notification",  (X, M)),      # the needs-you signal for both
-    # the snake_case spellings, which Claude never uses
-    "session_start":       ("session-start", (M, X)),
-    "session_end":         ("session-end",   (M, X)),
-    "user_prompt_submit":  ("prompt-submit", (M, X)),
-    "pre_tool_use":        ("pre-tool",      (M, X)),
-    "post_tool_use":       ("pre-tool",      (M, X)),
+    "PreCompact":        ("pre-tool",      (X, M, C, G)),   # compaction happens mid-turn
+    "PostCompact":       ("pre-tool",      (X, M, G)),
+    "SubagentStart":     ("pre-tool",      (X, M, G)),
+    "SubagentStop":      ("pre-tool",      (X, M, C, G)),   # the session works on after one stops
+    "PermissionRequest": ("notification",  (X, M)),      # the needs-you signal for Codex and Muse
+    "StopFailure":       ("stop",          (G,)),        # Grok: API error ends the turn
+    "StopCancelled":     ("stop",          (G,)),        # Grok: interrupt / declined permission
+    # the snake_case spellings, which Claude never uses. Grok's hookEventName is these.
+    "session_start":       ("session-start", (M, X, G)),
+    "session_end":         ("session-end",   (M, X, G)),
+    "user_prompt_submit":  ("prompt-submit", (M, X, G)),
+    "pre_tool_use":        ("pre-tool",      (M, X, G)),
+    "post_tool_use":       ("pre-tool",      (M, X, G)),
     "permission_request":  ("notification",  (X, M)),
+    "stop_failure":        ("stop",          (G,)),
+    "stop_cancelled":      ("stop",          (G,)),
 }
 # The same table by collapsed spelling, unioning the agents of every spelling that
 # collapses to it. A native name we did not list verbatim (Codex's `pre-tool-use`,
@@ -379,6 +420,20 @@ def nearest_agent():
         ag, i = agent_for_argv(args)
         if ag is not None: return ag, args, i
     return None, [], -1
+
+def settle_who_fired(named, args, i):
+    """`--agent` is whose hook file ran. Grok also loads Claude's settings.json, so a
+    grok process firing `--agent claude` is still grok — without this the slot showed C
+    and kept renaming itself off Grok's changing title.
+
+    Tests pass AGENT_WS_AGENT_AS_TOLD so `--agent` is believed even when the test itself
+    is running inside a Grok window."""
+    if os.environ.get("AGENT_WS_AGENT_AS_TOLD"):
+        return named, args, i
+    near, nargs, ni = nearest_agent()
+    if near is not None and near["name"] == "grok" and (named is None or named["name"] != "grok"):
+        return near, nargs, ni
+    return named, args, i
 
 def tree_argv(row):
     """The nearest ancestor running this particular agent, as (argv, index), or ([], -1).
@@ -746,11 +801,15 @@ def adopt_open_sessions(ws, name):
 
 # ---------- hooks ----------
 def adopt(sid, agent):
-    """Name the agent of a session recorded before this version, and only then."""
+    """Write the agent we just settled onto the session.
+
+    Fills a record from before this version knew about agents, and corrects a Grok
+    session that Claude's hook line had filed as Claude — without that the letter
+    stayed C for the rest of the run."""
     if not sid or not agent: return
     def f(s):
         rec = s.get(sid)
-        if rec is None or rec.get("agent"): return None
+        if rec is None or rec.get("agent") == agent: return None
         rec["agent"] = agent
         return s
     update(SESSIONS, f)
@@ -1003,6 +1062,8 @@ def hook(event, agent=None):
             if row is None: return     # nobody we know called: an empty slot beats a wrong one
             args, i = [], -1
         elif row["name"] not in spellers: return
+    row, args, i = settle_who_fired(row, args, i)
+    if row is None: return
     if headless(row, args, i): return
     agent = row["name"]
     if is_helper(data): return         # a helper of the session, not the session itself
@@ -1055,7 +1116,7 @@ def hook(event, agent=None):
         # one, which knew of no agents, so it would show no mark until it was restarted.
         # Every line names its agent on every event, so the first one fills the gap in.
         adopt(sid, agent)
-        if internal == "prompt-submit": name_from_prompt(sid, row, norm)
+        if internal in ("prompt-submit", "pre-tool"): name_from_prompt(sid, row, norm)
         was = mark_state(sid, STATE_OF[internal], now, canon(event) in CONTINUES)
         # Only a real stop announces. The reaper also calls a stale session idle, an hour
         # after it went quiet, which is a guess about a session nobody is waiting on.

@@ -7,7 +7,7 @@ pass=0; fail=0
 check() { if [[ $2 == "$3" ]]; then echo "  ok   $1"; ((pass++)); else echo "  FAIL $1"; echo "       want: $3"; echo "       got:  $2"; ((fail++)); fi; }
 unset XDG_CONFIG_HOME XDG_STATE_HOME XDG_DATA_HOME
 newhome() { S="$(mktemp -d)"; mkdir -p "$S/.claude" "$S/.config/omarchy" "$S/.config/hypr" "$S/.local/bin"; }
-# A machine where only some of the three agents are installed: PATH is trimmed to a stub
+# A machine where only some of the four agents are installed: PATH is trimmed to a stub
 # directory holding just the ones named.
 onlyagents() { P="$(mktemp -d)"
   for a in "$@"; do printf '#!/bin/sh\necho "$0 $*" >> "%s/calls.txt"\n' "$P" > "$P/$a"; chmod +x "$P/$a"; done; }
@@ -81,57 +81,87 @@ check "still removes the keybindings" "$(grep -c 'keybindings … removed' <<<"$
 check "still removes agent-ws"        "$(test -e "$S/.local/bin/agent-ws" && echo yes || echo no)" "no"
 rm -rf "$S"
 
-echo "all three agents installed"
-newhome; onlyagents claude codex muse; runwith install >/dev/null
+echo "all four agents installed"
+newhome; onlyagents claude codex muse grok; runwith install >/dev/null
 check "writes Codex's own hook file"  "$(test -e "$S/.codex/hooks.json" && echo yes || echo no)" "yes"
+check "writes Grok's own hook file"  "$(test -e "$S/.grok/hooks/agent-workspaces.json" && echo yes || echo no)" "yes"
 check "installs Muse's plugin and approves it in one go" \
   "$(grep -cE 'plugins install .* --scope user|plugins approve agent-workspaces' "$P/calls.txt")" "2"
 check "every line says which agent fired it" \
   "$(python3 -c "
 import json
 n=0
-for f in ('$S/.claude/settings.json','$S/.codex/hooks.json'):
+for f in ('$S/.claude/settings.json','$S/.codex/hooks.json','$S/.grok/hooks/agent-workspaces.json'):
     for ev in json.load(open(f))['hooks'].values():
         for g in ev:
             for h in g['hooks']:
                 if h['command'].startswith('agent-ws hook') and '--agent ' in h['command']: n+=1
-print(n)")" "12"
+print(n)")" "18"
 check "Codex is asked for the user by permission request, not notification" \
   "$(python3 -c "
 import json
 ks=set(json.load(open('$S/.codex/hooks.json'))['hooks'])
 print('PermissionRequest' in ks, 'Notification' in ks)")" "True False"
+check "Grok is asked for the user by notification, not permission request" \
+  "$(python3 -c "
+import json
+ks=set(json.load(open('$S/.grok/hooks/agent-workspaces.json'))['hooks'])
+print('Notification' in ks, 'PermissionRequest' in ks)")" "True False"
 check "the Muse plugin names the agent in every line too" \
   "$(python3 -c "
 import json
 hs=json.load(open('$HERE/muse-plugin/.muse-plugin/plugin.json'))['capabilities']['hooks']
 print(len(hs), all(h['command'][:2]==['agent-ws','hook'] and h['command'][-2:]==['--agent','muse'] for h in hs))")" "6 True"
-check "a second install changes nothing" "$(grep -c 'hooks … already there' <<<"$(runwith install)")" "2"
+check "a second install changes nothing" "$(grep -c 'hooks … already there' <<<"$(runwith install)")" "3"
 runwith uninstall >/dev/null
 check "takes back the files and the folders it made" \
-  "$(test -e "$S/.codex/hooks.json" -o -d "$S/.codex" && echo left || echo clean)" "clean"
+  "$(test -e "$S/.codex/hooks.json" -o -d "$S/.codex" -o -e "$S/.grok/hooks/agent-workspaces.json" && echo left || echo clean)" "clean"
 check "and takes the Muse plugin back out" "$(grep -c 'plugins remove agent-workspaces' "$P/calls.txt")" "1"
 rm -rf "$S" "$P"
 
 echo "a machine with Claude only"
 newhome; onlyagents claude; runwith install > "$S/out.txt" 2>&1
-check "says the other two are skipped" "$(grep -c 'not installed, skipped' "$S/out.txt")" "2"
+check "says the other three are skipped" "$(grep -c 'not installed, skipped' "$S/out.txt")" "3"
 check "writes nothing into their config" \
-  "$(test -e "$S/.codex/hooks.json" && echo wrote || echo none)" "none"
+  "$(test -e "$S/.codex/hooks.json" -o -e "$S/.grok/hooks/agent-workspaces.json" && echo wrote || echo none)" "none"
 check "and asks Muse for nothing" "$(test -e "$P/calls.txt" && grep -c plugins "$P/calls.txt" || echo 0)" "0"
 check "still wires Claude" "$(grep -c 'Claude Code hooks … added 6' "$S/out.txt")" "1"
 rm -rf "$S" "$P"
 
 echo "an agent config of the user's own, with their hooks already in it"
-newhome; onlyagents claude codex muse
-mkdir -p "$S/.codex"
+newhome; onlyagents claude codex muse grok
+mkdir -p "$S/.codex" "$S/.grok/hooks"
 cat > "$S/.codex/hooks.json" <<'J'
 {"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"bash /theirs.sh","timeout":10}]}]}}
 J
+cat > "$S/.grok/hooks/theirs.json" <<'J'
+{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"bash /grok-theirs.sh","timeout":10}]}]}}
+J
 theirs="$(j "$S/.codex/hooks.json")"
+gtheirs="$(j "$S/.grok/hooks/theirs.json")"
 runwith install >/dev/null; runwith uninstall >/dev/null
 check "their file comes back exactly as it was" "$(j "$S/.codex/hooks.json")" "$theirs"
 check "and it is not deleted from under them" "$(test -e "$S/.codex/hooks.json" && echo yes || echo no)" "yes"
+check "their Grok hook file is left alone" "$(j "$S/.grok/hooks/theirs.json")" "$gtheirs"
+check "and is not deleted from under them" "$(test -e "$S/.grok/hooks/theirs.json" && echo yes || echo no)" "yes"
+rm -rf "$S" "$P"
+
+echo "a Grok hook of the user's own, already in the file we write"
+newhome; onlyagents grok
+mkdir -p "$S/.grok/hooks"
+cat > "$S/.grok/hooks/agent-workspaces.json" <<'J'
+{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"bash /grok-mine.sh","timeout":10}]}]}}
+J
+gbefore="$(j "$S/.grok/hooks/agent-workspaces.json")"
+runwith install >/dev/null
+check "we leave it and add ours beside it" \
+  "$(python3 -c "
+import json
+h=json.load(open('$S/.grok/hooks/agent-workspaces.json'))['hooks']['SessionStart']
+c=[x['command'] for g in h for x in g['hooks']]
+print(len(c), any('grok-mine.sh' in x for x in c), any('--agent grok' in x for x in c))")" "2 True True"
+runwith uninstall >/dev/null
+check "and their Grok line is exactly as they left it" "$(j "$S/.grok/hooks/agent-workspaces.json")" "$gbefore"
 rm -rf "$S" "$P"
 
 echo "upgrading from the previous release"
@@ -202,19 +232,19 @@ check "and it is exactly as they left it" "$(j "$S/.claude/settings.json")" "$be
 rm -rf "$S" "$P"
 
 echo "a machine whose state folder is not the usual one"
-newhome; onlyagents claude codex muse
+newhome; onlyagents claude codex muse grok
 mkdir -p "$S/.state"
 HOME="$S" XDG_STATE_HOME="$S/.state" PATH="$P:/usr/bin:/bin" AGENT_WS_NO_RELOAD=1 "$HERE/install" >/dev/null 2>&1
 check "every hook line carries the folder, so a hook stripped of its environment still finds it" \
   "$(python3 -c "
 import json
 n = 0
-for f in ('$S/.claude/settings.json', '$S/.codex/hooks.json'):
+for f in ('$S/.claude/settings.json', '$S/.codex/hooks.json', '$S/.grok/hooks/agent-workspaces.json'):
     for ev in json.load(open(f))['hooks'].values():
         for g in ev:
             for h in g['hooks']:
                 if '--state $S/.state/omarchy/agent-workspaces' in h['command']: n += 1
-print(n)")" "12"
+print(n)")" "18"
 check "and so does the copy of the plugin it installs" \
   "$(python3 -c "
 import json
