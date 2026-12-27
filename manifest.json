@@ -2,14 +2,14 @@
   "schemaVersion": 1,
   "id": "io.github.yotampeled.agent-workspaces",
   "name": "Agent Workspaces",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "author": "Yotam Peled",
-  "description": "Workspace strip that shows what each Claude Code, Codex, Muse Code and Grok session is doing",
+  "description": "Workspace strip that shows what each Claude Code, Codex, Muse Code, Grok and Gemini session is doing",
   "kinds": ["bar-widget"],
   "entryPoints": { "barWidget": "Workspaces.qml" },
   "barWidget": {
     "displayName": "Agent Workspaces",
-    "description": "Each workspace shows which agent is in it — Claude Code, Codex, Muse Code or Grok — its session name, and whether it is working, idle, or waiting on you",
+    "description": "Each workspace shows which agent is in it — Claude Code, Codex, Muse Code, Grok or Gemini — its session name, and whether it is working, idle, or waiting on you",
     "category": "Compositor",
     "defaultSection": "left",
     "allowMultiple": false

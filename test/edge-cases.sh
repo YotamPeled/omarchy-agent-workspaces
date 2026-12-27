@@ -121,7 +121,7 @@ rm -rf "$S" "$P"
 
 echo "a machine with Claude only"
 newhome; onlyagents claude; runwith install > "$S/out.txt" 2>&1
-check "says the other three are skipped" "$(grep -c 'not installed, skipped' "$S/out.txt")" "3"
+check "says the other four are skipped" "$(grep -c 'not installed, skipped' "$S/out.txt")" "4"
 check "writes nothing into their config" \
   "$(test -e "$S/.codex/hooks.json" -o -e "$S/.grok/hooks/agent-workspaces.json" && echo wrote || echo none)" "none"
 check "and asks Muse for nothing" "$(test -e "$P/calls.txt" && grep -c plugins "$P/calls.txt" || echo 0)" "0"
@@ -162,6 +162,31 @@ c=[x['command'] for g in h for x in g['hooks']]
 print(len(c), any('grok-mine.sh' in x for x in c), any('--agent grok' in x for x in c))")" "2 True True"
 runwith uninstall >/dev/null
 check "and their Grok line is exactly as they left it" "$(j "$S/.grok/hooks/agent-workspaces.json")" "$gbefore"
+rm -rf "$S" "$P"
+
+echo "Gemini's Antigravity CLI, which keeps named groups of hooks in one file"
+gh() { echo "$S/.gemini/config/hooks.json"; }
+newhome; onlyagents agy; out="$(runwith install)"
+check "adds three hooks" "$(grep -c 'Gemini hooks … added 3' <<<"$out")" "1"
+check "in the flat shape these events take, each naming its agent" \
+  "$(python3 -c "
+import json
+g=json.load(open('$(gh)'))['agent-workspaces']
+print(sorted(g), all(len(v)==1 and v[0]['command'].endswith('--agent gemini') for v in g.values()))")" \
+  "['PreInvocation', 'SessionStart', 'Stop'] True"
+check "a second install changes nothing" "$(grep -c 'Gemini hooks … already there' <<<"$(runwith install)")" "1"
+runwith uninstall >/dev/null
+check "and uninstall leaves no folder behind" "$(test -e "$S/.gemini" && echo left || echo clean)" "clean"
+rm -rf "$S" "$P"
+newhome; onlyagents agy; mkdir -p "$S/.gemini/config"
+echo '{"lint":{"Stop":[{"command":"./lint.sh"}]}}' > "$(gh)"; before="$(j "$(gh)")"
+runwith install >/dev/null
+check "a hook of the user's own stays beside ours" "$(python3 -c "import json;print(sorted(json.load(open('$(gh)'))))")" "['agent-workspaces', 'lint']"
+runwith uninstall >/dev/null
+check "and their file comes back as it was" "$(j "$(gh)")" "$before"
+echo '{"agent-workspaces":{"Stop":[{"command":"./mine.sh"}]}}' > "$(gh)"; before="$(j "$(gh)")"
+runwith install >/dev/null; runwith uninstall >/dev/null
+check "a group of theirs that has our name is never touched" "$(j "$(gh)")" "$before"
 rm -rf "$S" "$P"
 
 echo "upgrading from the previous release"

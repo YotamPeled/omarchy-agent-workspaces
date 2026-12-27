@@ -9,7 +9,7 @@
   agent-ws slug TITLE        print the short label for a session title (heuristic, then cached AI)
   agent-ws hook EVENT [--agent NAME]
                              agent hook entry point; EVENT is any name Claude, Codex,
-                             Muse or Grok fires (SessionStart, session_start, session-start …).
+                             Muse, Grok or Gemini fires (SessionStart, session_start, session-start …).
                              --agent is the agent whose config carries this hook line and
                              settles who fired it; without it we ask the process tree.
   agent-ws state             dump state (debug)
@@ -100,6 +100,12 @@ GROK_VALUED = frozenset((
     "--permission-mode", "--prompt-file", "--prompt-json", "-r", "--resume",
     "--reasoning-effort", "--ref", "--rules", "-s", "--session-id", "--sandbox",
     "--system-prompt-override", "--tools", "-w", "--worktree", "--worktree-ref"))
+# `agy --help`, 1.6.4, 2026-12-27.
+GEMINI_VALUED = frozenset((
+    "--add-dir", "--agent", "--conversation", "--effort", "--hub-port", "-i",
+    "--input-format", "--json-schema", "--log-file", "--mode", "--model",
+    "--output-format", "--print-timeout", "--project", "--prompt-interactive", "-r",
+    "--resume", "--settings"))
 
 # One row per supported agent.
 #   procs        whole process basenames; a trailing * is the only prefix allowed, so
@@ -191,6 +197,23 @@ AGENTS = (
      "prompt": ("prompt",), "titles": False,
      "cmd": ("grok",), "resume": ("--resume", "{sid}"),
      "needs": needs_by_type, "exiting": never_exits},
+    # Gemini, through Google's Antigravity CLI (`agy`). Payloads captured 2026-12-27 from
+    # live 1.6.4 sessions: camelCase only, with the latest request on every event as
+    # lastUserInput. It has no session-end hook, so a closed window is found by reap(), and
+    # no permission hook, so "needs you" is read by the bar from the flag agy puts at the
+    # front of its own window title. A resumed conversation fires no SessionStart, which is
+    # what late_start is for.
+    {"name": "gemini",
+     "procs": ("agy",),
+     "flags": ("-p", "--print", "--prompt", "--hub"),
+     "subcommands": ("acp", "server", "remote-control", "mic-serve"),
+     "valued": GEMINI_VALUED,
+     "sid": ("conversationId",),
+     "cwd": ("cwd",),
+     "transcript": ("transcriptPath",),
+     "prompt": ("lastUserInput",), "titles": False, "late_start": True,
+     "cmd": ("agy",), "resume": ("--resume", "{sid}"),
+     "needs": needs_by_event, "exiting": never_exits},
 )
 AGENT_ROWS = {a["name"]: a for a in AGENTS}
 DEFAULT_AGENT = "claude"      # what an old record with no agent field was, and the fresh launch
@@ -201,7 +224,7 @@ DEFAULT_AGENT = "claude"      # what an old record with no agent field was, and 
 # and Muse send source="startup" on SessionStart.
 AGENT_KEYS = ("agent", "agent_name", "agentName", "cli")
 
-# Every native event name the four agents fire -> the internal event it means, and the
+# Every native event name the five agents fire -> the internal event it means, and the
 # agents that spell it that way, the likeliest first.
 #   dashed short names  our own short spellings; five of them are what install writes
 #   PascalCase          Claude Code's own vocabulary, which Codex, Muse and Grok copied
@@ -211,26 +234,27 @@ AGENT_KEYS = ("agent", "agent_name", "agentName", "cli")
 # The agent list is what the tree fallback is checked against: with no --agent we take the
 # nearest agent above us and record nothing unless it spells this event. It is not used to
 # choose between two agents in the tree — the nearest one is the one that fired the hook.
-C, X, M, G = "claude", "codex", "muse", "grok"
+C, X, M, G, A = "claude", "codex", "muse", "grok", "gemini"
 EVENTS = {
     # the dashed names install writes into Claude's settings.json, all five of them;
     # Codex accepts the dashed spellings too. Grok's line uses the same short names.
-    "session-start": ("session-start", (C, X, G)),
+    "session-start": ("session-start", (C, X, G, A)),
     "session-end":   ("session-end",   (C, X, G)),
     "notification":  ("notification",  (C, M, G)),  # Codex has no notification event
-    "prompt-submit": ("prompt-submit", (C, G)),     # our own short name
+    "prompt-submit": ("prompt-submit", (C, G, A)),  # our own short name
     "pre-tool":      ("pre-tool",      (C, G)),     # our own short name
     # Our own short names, for a line someone writes by hand; the codex binary carries
     # `stop` as well as `Stop`. What install writes is the PascalCase set below.
-    "stop":          ("stop",          (C, X, M, G)),
+    "stop":          ("stop",          (C, X, M, G, A)),
     # the shared PascalCase vocabulary
-    "SessionStart":      ("session-start", (X, M, C, G)),
+    "SessionStart":      ("session-start", (X, M, C, G, A)),
     "SessionEnd":        ("session-end",   (X, M, C, G)),
     "Notification":      ("notification",  (M, C, G)),
     "UserPromptSubmit":  ("prompt-submit", (X, M, C, G)),
     "PreToolUse":        ("pre-tool",      (X, M, C, G)),
     "PostToolUse":       ("pre-tool",      (X, M, C, G)),   # a tool ran: still working
-    "Stop":              ("stop",          (X, M, C, G)),
+    "Stop":              ("stop",          (X, M, C, G, A)),
+    "PreInvocation":     ("prompt-submit", (A,)),        # Gemini: before every model call
     "Interrupt":         ("stop",          (X,)),        # Esc mid-turn: Codex only
     "PreCompact":        ("pre-tool",      (X, M, C, G)),   # compaction happens mid-turn
     "PostCompact":       ("pre-tool",      (X, M, G)),
@@ -505,6 +529,10 @@ def first_prompt(path):
         # speaker, so the two shapes are read side by side.
         if rec.get("payload_type") == "runtime.user_intent.accepted":
             content = body.get("refill_blocks")
+        elif rec.get("type") == "USER_INPUT":
+            # Gemini wraps the request in a tag and follows it with notes to the model.
+            m = re.search(r"<USER_REQUEST>(.*?)</USER_REQUEST>", str(rec.get("content") or ""), re.S)
+            content = m.group(1) if m else ""
         elif body.get("role") == "user":
             content = body.get("content")
         else: continue
@@ -540,13 +568,18 @@ def name_from_prompt(sid, row, norm):
     if about: remember(sid, about=about)
 
 def is_helper(data):
-    """A helper Muse runs inside a session fires the same events, under an id of its own.
+    """A helper run inside a session fires the same events, under an id of its own.
+
+    Gemini says so outright: a helper's rootConversationId is its parent's id, not its own.
+    Muse has to be read from the pattern below.
 
     Measured on the wire: in one live run the events carried three session ids, the real
     one and two helpers, and in every helper case the session id was exactly the turn id
     while the real session's two always differed. One of the helper events asked for the
     user - taken at face value it would raise the hand on a session that owns no window,
     and could then clear the real one's."""
+    root = data.get("rootConversationId")
+    if root and root != data.get("conversationId"): return True
     sid, turn = data.get("session_id"), data.get("turn_id")
     return bool(sid) and sid == turn
 
@@ -562,7 +595,7 @@ def headless(row, args, i):
     the old "first non-switch token wins" rule read as windowed. Which flags take a value
     is not knowable for three CLIs that keep moving, so position is all we go on; a flag
     that carries its own value (`-c k=v`, `--model=x`) does not eat the next token."""
-    if any(a in row["flags"] for a in args): return True
+    if any(a.split("=", 1)[0] in row["flags"] for a in args): return True
     after_flag = False
     for a in args[i + 1:]:
         if a == "--": after_flag = False; continue          # everything after is positional
@@ -1036,9 +1069,29 @@ def finished(sid):
     announce(rec, ws, mine)
 
 
+def register(sid, agent, norm, now):
+    """Record a session against the window it is running in."""
+    reap(now)
+    win = window_for_process()
+    if not win or not sid: return
+    ws = win["workspace"]["id"]
+    prev = sessions().get(sid) or {}
+    # Compaction and /clear fire session-start again on a session that never stopped.
+    # That session keeps what it has: the transcript it is writing, and the state it is
+    # in — a re-start used to push a working slot back to idle and blank the transcript.
+    again = bool(prev.get("open")) and owns_window(prev, win)
+    # A session is idle until it is given something to do. Every agent gets the field,
+    # because only Claude spins a glyph into its title for the bar to read for free.
+    remember(sid, agent=agent, cwd=norm["cwd"] or prev.get("cwd", ""), workspace=ws,
+             name=ws_name(ws), open=True, address=norm_addr(win["address"]),
+             pid=win["pid"], started=prev.get("started", now) if again else now,
+             transcript=norm["transcript"] or prev.get("transcript", ""),
+             state=prev.get("state", "idle") if again else "idle",
+             state_at=prev.get("state_at", now) if again else now)
+
 def hook(event, agent=None):
     resolved = resolve_event(event)
-    if resolved is None: return        # a name none of the three fires: silent no-op
+    if resolved is None: return        # a name no agent fires: silent no-op
     internal, spellers = resolved
     # Our own `claude -p` call for a slug fires hooks too, and owns no window.
     if os.environ.get("AGENT_WS_INTERNAL"): return
@@ -1070,23 +1123,7 @@ def hook(event, agent=None):
     norm = normalize(data, row)
     sid = norm["sid"]
     if internal == "session-start":
-        reap(now)
-        win = window_for_process()
-        if not win or not sid: return
-        ws = win["workspace"]["id"]
-        prev = sessions().get(sid) or {}
-        # Compaction and /clear fire session-start again on a session that never stopped.
-        # That session keeps what it has: the transcript it is writing, and the state it is
-        # in — a re-start used to push a working slot back to idle and blank the transcript.
-        again = bool(prev.get("open")) and owns_window(prev, win)
-        # A session is idle until it is given something to do. Every agent gets the field,
-        # because only Claude spins a glyph into its title for the bar to read for free.
-        remember(sid, agent=agent, cwd=norm["cwd"] or prev.get("cwd", ""), workspace=ws,
-                 name=ws_name(ws), open=True, address=norm_addr(win["address"]),
-                 pid=win["pid"], started=prev.get("started", now) if again else now,
-                 transcript=norm["transcript"] or prev.get("transcript", ""),
-                 state=prev.get("state", "idle") if again else "idle",
-                 state_at=prev.get("state_at", now) if again else now)
+        register(sid, agent, norm, now)
     elif internal == "session-end":
         if not sid: return
         reap(now)
@@ -1115,6 +1152,14 @@ def hook(event, agent=None):
         # A session already running when this version was installed was recorded by the old
         # one, which knew of no agents, so it would show no mark until it was restarted.
         # Every line names its agent on every event, so the first one fills the gap in.
+        # An agent that says nothing when it reopens a conversation is recorded at the start
+        # of its next turn instead; later model calls in that turn skip the window lookup.
+        if (row.get("late_start") and internal == "prompt-submit"
+                and (not data.get("invocationNum") or not sessions().get(sid, {}).get("open"))):
+            register(sid, agent, norm, now - 0.001)   # just before the turn marked below
+        # Gemini also stops while it waits for a helper it started, and says it is not idle.
+        # It stops again when the work is really over; only that one counts.
+        if internal == "stop" and data.get("fullyIdle") is False: return
         adopt(sid, agent)
         if internal in ("prompt-submit", "pre-tool"): name_from_prompt(sid, row, norm)
         was = mark_state(sid, STATE_OF[internal], now, canon(event) in CONTINUES)
@@ -1197,6 +1242,12 @@ def launch_agent(row, cwd, *args):
     cmd, home_cwd = launch_command()
     if row["name"] != DEFAULT_AGENT: cmd = list(row["cmd"])
     cwd = cwd if os.path.isdir(cwd) else home_cwd
+    if home_cwd and not os.path.isdir(cwd):
+        # The configured folder is missing (a drive that did not mount, say). Say so rather
+        # than silently opening the agent in $HOME.
+        subprocess.run(["notify-send", "-u", "critical", "Agent not launched",
+                        f"{cwd} is unavailable"])
+        return
     subprocess.Popen(["omarchy-launch-tui", "--app-id=org.omarchy.agent", *cmd, *args],
                      cwd=cwd if os.path.isdir(cwd) else None, start_new_session=True, env=env,
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

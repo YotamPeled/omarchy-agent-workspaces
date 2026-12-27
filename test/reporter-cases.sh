@@ -150,6 +150,49 @@ check "a grok process on Grok's own hook line stays grok" "$(who grok grok)" "gr
 check "a claude process on Claude's hook line stays claude" "$(who claude claude)" "claude"
 check "and with no process at all, the hook line is believed, so tests still work" "$(who none claude)" "claude"
 
+echo "Gemini, whose payloads are camelCase and carry the latest request on every event"
+cat > "$S/agy.jsonl" <<'JSON'
+{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","content":"<USER_REQUEST>\nport the odds table\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: x\n</ADDITIONAL_METADATA>"}
+JSON
+g() { printf '{"conversationId":"%s","rootConversationId":"%s","cwd":"/home/yotam","lastUserInput":"and now the footer","transcriptPath":"%s/agy.jsonl"%s}' "$1" "$2" "$S" "${3:-}"; }
+seed sid-agy gemini "$S/agy.jsonl"
+fire PreInvocation gemini "$(g sid-agy sid-agy ',"invocationNum":1')"
+check "is working before each model call" "$(field sid-agy state)" "working"
+check "and is named from the request it opened with, without the notes around it" "$(field sid-agy about)" "port the odds table"
+fire Stop gemini "$(g sid-agy sid-agy ',"fullyIdle":false')"
+check "is still working when it stops only to wait for a helper" "$(field sid-agy state)" "working"
+fire Stop gemini "$(g helper-1 sid-agy ',"fullyIdle":true')"
+check "a helper stopping changes nothing" "$(field sid-agy state)" "working"
+fire PreInvocation gemini "$(g helper-1 sid-agy ',"invocationNum":0')"
+check "and a helper gets no record" "$(field helper-1 agent)" ""
+fire Stop gemini "$(g sid-agy sid-agy ',"fullyIdle":true')"
+check "is idle when the work is over" "$(field sid-agy state)" "idle"
+
+echo "a Gemini conversation that is reopened, which fires no session start"
+mkdir -p "$S/hypr"
+cat > "$S/hypr/hyprctl" <<STUB
+#!/bin/sh
+echo '[{"address":"0xbb","pid":$$,"title":"","workspace":{"id":7,"name":"7"}}]'
+STUB
+chmod +x "$S/hypr/hyprctl"
+echo '{}' > "$S/state/sessions.json"
+PATH="$S/hypr:$PATH" fire PreInvocation gemini "$(g sid-back sid-back ',"invocationNum":0')"
+check "is recorded on its first turn, in the window it is in now" \
+  "$(field sid-back workspace) $(field sid-back address) $(field sid-back state)" "7 bb working"
+check "and named from its first request, not the latest" "$(field sid-back about)" "port the odds table"
+
+echo "a background Gemini run"
+hl() { AWS="$HERE/bin/agent-ws" python3 -c '
+from importlib.machinery import SourceFileLoader
+import os, sys
+m = SourceFileLoader("aws", os.environ["AWS"]).load_module()
+print(m.headless(m.AGENT_ROWS["gemini"], sys.argv[1:], 0))' "$@"; }
+check "agy -p is one" "$(hl agy -p hello --model x)" "True"
+check "agy --print=hello is one" "$(hl agy --print=hello)" "True"
+check "agy server is one" "$(hl agy server run)" "True"
+check "agy --resume is not" "$(hl agy --dangerously-skip-permissions --resume abc)" "False"
+check "agy -i with a first prompt is not, even when the prompt is a subcommand's name" "$(hl agy -i server)" "False"
+
 rm -rf "$S"
 echo
 if ((fail)); then echo "$fail of $((pass+fail)) checks failed"; exit 1; fi

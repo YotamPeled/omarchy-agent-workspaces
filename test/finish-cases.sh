@@ -13,7 +13,8 @@ BIN="$S/bin"; QUIET="$S/quiet"; BLIND="$S/blind"; mkdir -p "$BIN" "$QUIET" "$BLI
 for f in omarchy-notification-send pw-play paplay canberra-gtk-play; do
   cat > "$BIN/$f" <<STUB
 #!/usr/bin/env bash
-{ printf '%s' "$f"; for a in "\$@"; do printf '|%s' "\$a"; done; echo; } >> "$S/fired.txt"
+line="$f"; for a in "\$@"; do line="\$line|\$a"; done
+printf '%s\n' "\$line" >> "$S/fired.txt"      # one write, so the sound and the toast cannot interleave
 STUB
   chmod +x "$BIN/$f"
 done
